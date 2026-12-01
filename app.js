@@ -3,7 +3,7 @@ import * as C from './calc.js';
 import * as DB from './db.js';
 import { icon } from './icons.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.1.0';
 
 const $app = document.getElementById('app');
 const $sheetRoot = document.getElementById('sheet-root');
@@ -174,7 +174,11 @@ async function boot() {
   });
   setInterval(() => {
     const t = C.todayVN();
-    if (t !== state.today) { state.today = t; if (state.started) { renderHeader(); renderView(); } }
+    if (t !== state.today) {
+      state.today = t;
+      if (state.started && isStaff()) { const b = state.bookId; stopMain(); startMain(b); }
+      else if (state.started) { renderHeader(); renderView(); }
+    }
   }, 30000);
   window.addEventListener('online', updateSync);
   window.addEventListener('offline', updateSync);
@@ -190,12 +194,14 @@ function stopAll() {
   state.sync = { pending: false, fromCache: true, loaded: false };
 }
 
+const isStaff = () => !!(state.me && state.me.role === 'staff');
+function getJoinRole() { return new URLSearchParams(location.search).get('nv') === '1' ? 'staff' : 'member'; }
 function getJoinParam() {
   const j = new URLSearchParams(location.search).get('join');
   return j && /^[A-Za-z0-9]{6,40}$/.test(j) ? j : null;
 }
 function clearJoinParam() {
-  const u = new URL(location.href); u.searchParams.delete('join');
+  const u = new URL(location.href); u.searchParams.delete('join'); u.searchParams.delete('nv');
   history.replaceState(history.state, '', u.pathname + u.search + u.hash);
 }
 
@@ -216,8 +222,12 @@ function watchMembership(bookId, joining) {
   let mode = null;
   const un = DB.watchMyMember(bookId, uid, async (m) => {
     if (m && m.status === 'approved') {
+      const roleChanged = mode === 'main' && state.me && state.me.role !== m.role;
       state.me = m;
-      if (mode !== 'main') {
+      if (roleChanged) {
+        stopMain(); startMain(bookId);
+        toast(m.role === 'staff' ? 'Quyền của bạn đã đổi: chỉ nhập thu chi.' : 'Quyền của bạn đã đổi: xem tất cả.', 'ok', 3500);
+      } else if (mode !== 'main') {
         mode = 'main';
         if (joining) { await DB.setUserBook(uid, bookId).catch(() => {}); clearJoinParam(); joining = false; }
         try { localStorage.setItem('book:' + uid, bookId); } catch {}
@@ -253,8 +263,18 @@ function startMain(bookId) {
   // Theo dõi thời gian thực từ đầu quý trước (đủ cho trang chủ & so sánh kỳ trước).
   // Dữ liệu cũ hơn chỉ tải khi người dùng xem tới → tiết kiệm lượt đọc của gói miễn phí.
   state.baseFrom = C.period('quarter', C.shift('quarter', state.today, -1)).start;
+  state.tab = 'home'; state.navStack = [];
   renderShell();
   unsubs.push(DB.watchBook(bookId, (b) => { state.book = b; renderHeader(); }));
+  if (isStaff()) {
+    // Nhân viên: chỉ tải các khoản chính mình nhập hôm nay, không tải thành viên, không có tổng
+    unsubs.push(DB.watchMyTransactions(bookId, state.user.uid, state.today, (list, meta) => {
+      state.baseTx = list;
+      state.sync.pending = meta.hasPendingWrites; state.sync.fromCache = meta.fromCache; state.sync.loaded = true;
+      rebuild(); updateSync();
+    }, (e) => toast(errText(e), 'err')));
+    return;
+  }
   unsubs.push(DB.watchMembers(bookId, (list) => {
     state.members = list; state.memberMap = new Map(list.map((m) => [m.uid, m]));
     renderHeader(); scheduleRender();
@@ -306,6 +326,11 @@ function updateSync() {
 
 // ================= KHUNG GIAO DIỆN =================
 function renderShell() {
+  if (isStaff()) {
+    $app.innerHTML = `<header class="topbar" id="topbar"></header><main id="main" class="staff-main"></main>`;
+    renderHeader(); renderView(); updateSync();
+    return;
+  }
   $app.innerHTML = `
     <header class="topbar" id="topbar"></header>
     <main id="main"></main>
@@ -333,7 +358,7 @@ function renderHeader() {
       <div class="today">${C.weekdayName(state.today)}, ${C.fmtDate(state.today)}</div>
     </div>
     <button class="sync" id="sync" data-act="sync-info"></button>
-    <button class="icon-btn family-btn" data-act="family" aria-label="Gia đình">${icon('users', 22)}
+    <button class="icon-btn family-btn" data-act="family" aria-label="${isStaff() ? 'Tài khoản' : 'Gia đình'}">${icon(isStaff() ? 'key' : 'users', 22)}
       ${isOwner && pending ? `<span class="badge-dot">${pending}</span>` : ''}</button>`;
   updateSync();
 }
@@ -348,7 +373,8 @@ function renderView() {
   const main = document.getElementById('main');
   if (!main) return;
   let html = '';
-  if (state.tab === 'home') html = viewHome();
+  if (isStaff()) html = viewStaff();
+  else if (state.tab === 'home') html = viewHome();
   else if (state.tab === 'history') html = viewHistory();
   else html = viewStats();
   main.innerHTML = `<div class="view">${html}</div>`;
@@ -425,9 +451,27 @@ function viewHome() {
     ${state.sync.loaded ? '' : '<div class="spinner"></div>'}`;
 }
 
+// ---------- Màn hình nhân viên: chỉ nhập, không thấy tổng ----------
+function viewStaff() {
+  const mine = state.all.filter((t) => t.date === state.today && t.createdBy === state.user.uid).sort((a, b) => b.clientAt - a.clientAt);
+  const list = mine.length
+    ? `<div class="list">${mine.map(txRow).join('')}</div>
+       <div class="by-line">Nhập sai? Nhấn vào khoản đó để sửa hoặc xóa (trong ngày).</div>`
+    : `<div class="empty">${icon('inbox', 40)}Hôm nay bạn chưa nhập khoản nào.</div>`;
+  return `
+    <div class="staff-badge">${icon('lock', 16)} Chế độ nhân viên – chỉ nhập thu chi${state.book ? ` · ${esc(state.book.name)}` : ''}</div>
+    <div class="big-actions">
+      <button class="big-btn thu" data-act="add" data-type="thu"><span class="bubble">${icon('plus', 26)}</span>Thêm tiền thu</button>
+      <button class="big-btn chi" data-act="add" data-type="chi"><span class="bubble">${icon('minus', 26)}</span>Thêm tiền chi</button>
+    </div>
+    <div class="section-title">Khoản bạn đã nhập hôm nay (${mine.length})</div>
+    ${list}
+    ${state.sync.loaded ? '' : '<div class="spinner"></div>'}`;
+}
+
 function txRow(t) {
   const m = memberOf(t.createdBy);
-  const who = m ? `${m.icon || ''} ${m.name}` : t.createdByName || '';
+  const who = (m ? `${m.icon || ''} ${m.name}` : t.createdByName || '') + (m && m.role === 'staff' ? ' · NV' : '');
   const time = t.clientAt ? timeFmt.format(new Date(t.clientAt)) : '';
   const note = t.note || (t.type === 'thu' ? 'Tiền thu' : 'Tiền chi');
   return `<button class="tx ${t.type}" data-act="edit" data-id="${esc(t.id)}">
@@ -638,9 +682,9 @@ function openTxSheet(type, tx = null) {
         <button type="button" data-q="500000">500.000</button>
       </div>
     </div>
-    <label class="field date"><span class="fic">${icon('calendar', 20)}</span><span class="fval" id="dateText"></span>${icon('down', 20)}
+    <label class="field date ${isStaff() ? 'hidden' : ''}"><span class="fic">${icon('calendar', 20)}</span><span class="fval" id="dateText"></span>${icon('down', 20)}
       <input type="date" id="dateInp" value="${date}" aria-label="Chọn ngày" /></label>
-    <div class="datechips"><button type="button" data-d="0">Hôm nay</button><button type="button" data-d="-1">Hôm qua</button></div>
+    <div class="datechips ${isStaff() ? 'hidden' : ''}"><button type="button" data-d="0">Hôm nay</button><button type="button" data-d="-1">Hôm qua</button></div>
     <label class="field note"><span class="fic">${icon('note', 20)}</span><input type="text" id="note" maxlength="200" placeholder="Ghi chú (không bắt buộc)" value="${isEdit ? esc(tx.note) : ''}" enterkeyhint="done" /></label>
     <button class="btn save" id="saveBtn" disabled>${icon('check', 22)} ${isEdit ? 'Lưu thay đổi' : 'Lưu'}</button>
     ${isEdit ? `<button class="btn danger" style="margin-top:10px" id="delBtn">${icon('trash', 20)} Xóa khoản này</button><div class="by-line">${by}</div>` : ''}
@@ -697,13 +741,33 @@ function openTxSheet(type, tx = null) {
 }
 
 // ================= GIA ĐÌNH =================
-function inviteLink() {
+function inviteLink(role = 'member') {
   const u = new URL(location.href); u.search = ''; u.hash = '';
   u.searchParams.set('join', state.bookId);
+  if (role === 'staff') u.searchParams.set('nv', '1');
   return u.toString();
 }
 
+const ROLE_TEXT = { owner: 'Chủ sổ', member: 'Gia đình – xem tất cả', staff: 'Nhân viên – chỉ nhập' };
+
+// Menu tài khoản của nhân viên (không có danh sách thành viên, không có sao lưu)
+function openStaffMenu() {
+  openSheet(`
+    <div class="sheet-head"><span class="hic">${icon('key', 24)}</span><h3>Tài khoản</h3>
+      <button class="icon-btn" data-x aria-label="Đóng">${icon('x', 22)}</button></div>
+    <div class="notice" style="margin-bottom:14px">Bạn đang dùng quyền <b>nhân viên</b>: chỉ nhập thu chi và xem các khoản mình nhập trong ngày.</div>
+    <div class="settings">
+      <button class="setting" data-f="profile"><span class="sic">${esc(state.me?.icon || '🙂')}</span><span>Tên & biểu tượng: ${esc(state.me?.name || '')}</span>${icon('right', 20)}</button>
+      <button class="setting" data-f="password"><span class="sic">${icon('key', 20)}</span><span>Đổi mật khẩu</span>${icon('right', 20)}</button>
+      <button class="setting danger" data-f="logout"><span class="sic">${icon('logout', 20)}</span><span>Đăng xuất</span></button>
+    </div>
+    <div class="version">Sổ Thu Chi Gia Đình · Phiên bản ${APP_VERSION}<br/>Đăng nhập: ${esc(state.user.email.replace(/@.*/, ''))}</div>`, 'fam', (sh) => {
+    sh.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => famAction(b.dataset.f, null, null, sh)));
+  });
+}
+
 function openFamily() {
+  if (isStaff()) return openStaffMenu();
   let moreOpen = false;
   const render = () => {
     const isOwner = state.book && state.book.ownerUid === state.user.uid;
@@ -712,10 +776,10 @@ function openFamily() {
     const memberHtml = (m) => `<div class="member">
         <span class="av">${esc(m.icon || '🙂')}</span>
         <div class="m-main"><div class="m-name">${esc(m.name)}${m.uid === state.user.uid ? ' (bạn)' : ''}</div>
-          <div class="m-sub">${m.role === 'owner' ? 'Chủ sổ' : m.status === 'pending' ? 'Đang chờ duyệt' : 'Thành viên'}</div></div>
+          <div class="m-sub">${m.status === 'pending' ? `Xin vào: ${m.role === 'staff' ? 'Nhân viên – chỉ nhập' : 'Gia đình – xem tất cả'}` : ROLE_TEXT[m.role] || 'Thành viên'}</div></div>
         ${m.role === 'owner' ? '<span class="tag">Chủ sổ</span>' : ''}
         ${isOwner && m.status === 'pending' ? `<button class="mini ok" data-f="approve" data-uid="${m.uid}">Duyệt</button><button class="mini no" data-f="reject" data-uid="${m.uid}">Từ chối</button>` : ''}
-        ${isOwner && m.status === 'approved' && m.role !== 'owner' ? `<button class="mini no" data-f="revoke" data-uid="${m.uid}">Thu hồi</button>` : ''}
+        ${isOwner && m.status === 'approved' && m.role !== 'owner' ? `<button class="mini" style="background:var(--purple-bg);color:var(--purple)" data-f="role" data-uid="${m.uid}">Đổi quyền</button><button class="mini no" data-f="revoke" data-uid="${m.uid}">Thu hồi</button>` : ''}
       </div>`;
     return `
       <div class="sheet-head"><span class="hic">${icon('users', 24)}</span><h3>${esc(state.book?.name || 'Gia đình')}</h3>
@@ -724,8 +788,9 @@ function openFamily() {
       <div class="section-title" style="margin-top:${isOwner && pending.length ? 22 : 4}px">Thành viên (${approved.length})</div>
       <div class="settings">${approved.map(memberHtml).join('')}</div>
 
-      <button class="btn primary" style="margin-top:18px" data-f="share">${icon('share', 20)} Mời người thân vào sổ</button>
-      <div class="by-line" style="font-size:14px">Gửi qua Zalo → người thân tạo tài khoản → ${isOwner ? 'bạn nhấn <b>Duyệt</b>' : 'chủ sổ duyệt'}</div>
+      <button class="btn primary" style="margin-top:18px" data-f="share">${icon('share', 20)} Mời gia đình (xem tất cả)</button>
+      ${isOwner ? `<button class="btn soft" style="margin-top:10px" data-f="share-nv">${icon('lock', 20)} Mời nhân viên (chỉ nhập)</button>` : ''}
+      <div class="by-line" style="font-size:14px">Gửi qua Zalo → người được mời tạo tài khoản → ${isOwner ? 'bạn nhấn <b>Duyệt</b>' : 'chủ sổ duyệt'}.${isOwner ? '<br/>Nhân viên chỉ nhập được, không thấy tổng tiền.' : ''}</div>
 
       <details class="more" ${moreOpen ? 'open' : ''}>
         <summary>${icon('down', 18)} Cài đặt khác</summary>
@@ -771,6 +836,22 @@ async function famAction(f, uid, rerender, sh) {
         if (await confirmDialog({ title: 'Thu hồi quyền truy cập?', text: `${esc(m?.name || '')} sẽ không xem và nhập được sổ này nữa. Các khoản đã nhập vẫn được giữ nguyên.`, ok: 'Thu hồi', ic: 'lock' })) {
           await DB.removeMember(state.bookId, uid); toast('Đã thu hồi quyền');
         } break;
+      case 'role': {
+        const toStaff = m.role !== 'staff';
+        const ok = await confirmDialog({
+          title: toStaff ? 'Chuyển thành nhân viên?' : 'Cho xem tất cả?', danger: false, ic: 'lock', ok: 'Đổi quyền',
+          text: toStaff ? `${esc(m.name)} sẽ chỉ nhập được thu chi, <b>không thấy tổng tiền</b> và khoản của người khác.` : `${esc(m.name)} sẽ xem được toàn bộ sổ: tổng tiền, lịch sử, thống kê.`,
+        });
+        if (ok) { await DB.setMemberRole(state.bookId, uid, toStaff ? 'staff' : 'member'); toast('Đã đổi quyền'); }
+        break;
+      }
+      case 'share-nv': {
+        const url = inviteLink('staff');
+        const text = `Mời bạn nhập thu chi cho "${state.book?.name || ''}". Mở link, tạo tài khoản bằng số điện thoại rồi chờ duyệt nhé:`;
+        if (navigator.share) { try { await navigator.share({ title: 'Sổ Thu Chi – Nhân viên', text, url }); } catch {} }
+        else { await copyText(text + ' ' + url); toast('Đã sao chép lời mời nhân viên'); }
+        break;
+      }
       case 'share': {
         const url = inviteLink();
         const text = `Mời bạn dùng chung Sổ Thu Chi Gia Đình "${state.book?.name || ''}". Mở link, tạo tài khoản bằng số điện thoại rồi chờ duyệt nhé:`;
@@ -885,7 +966,7 @@ function renderAuth() {
   let mode = joining ? 'signup' : 'login';
   const draw = () => {
     authShell(`
-      ${joining ? `<div class="invite-banner">${icon('users', 22)}<span>Bạn được mời dùng chung sổ thu chi gia đình. Lần đầu hãy chọn <b>Tạo tài khoản</b>.</span></div>` : ''}
+      ${joining ? `<div class="invite-banner">${icon('users', 22)}<span>${getJoinRole() === 'staff' ? 'Bạn được mời nhập thu chi.' : 'Bạn được mời dùng chung sổ thu chi gia đình.'} Lần đầu hãy chọn <b>Tạo tài khoản</b>.</span></div>` : ''}
       <div class="card">
         <div class="tabs"><button class="${mode === 'login' ? 'on' : ''}" data-m="login">Đăng nhập</button><button class="${mode === 'signup' ? 'on' : ''}" data-m="signup">Tạo tài khoản</button></div>
         <label class="field"><span class="fic" style="background:var(--blue-bg);color:var(--blue)">${icon('users', 20)}</span>
@@ -952,7 +1033,7 @@ async function renderJoin(bookId) {
   let icn = AVATARS[1];
   authShell(`
     <div class="card">
-      <div class="invite-banner">${icon('users', 22)}<span>Tham gia sổ “${esc(book.name)}”</span></div>
+      <div class="invite-banner">${icon('users', 22)}<span>${getJoinRole() === 'staff' ? 'Nhân viên nhập thu chi cho' : 'Tham gia'} sổ “${esc(book.name)}”</span></div>
       ${profileFields('', icn)}
       <div class="err" id="err"></div>
       <button class="btn primary" id="req">${icon('userCheck', 20)} Gửi yêu cầu tham gia</button>
@@ -964,7 +1045,7 @@ async function renderJoin(bookId) {
     const name = $app.querySelector('#pName').value.trim();
     if (!name) { $app.querySelector('#err').textContent = 'Vui lòng nhập tên của bạn (ví dụ: Má).'; return; }
     e.currentTarget.disabled = true;
-    try { await DB.requestJoin(bookId, state.user.uid, name.slice(0, 30), icn); }
+    try { await DB.requestJoin(bookId, state.user.uid, name.slice(0, 30), icn, getJoinRole()); }
     catch (err) { $app.querySelector('#err').textContent = errText(err); e.currentTarget.disabled = false; }
   };
 }

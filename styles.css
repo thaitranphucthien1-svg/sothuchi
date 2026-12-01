@@ -373,3 +373,9 @@ details.more { margin-top: 22px; }
 details.more summary { list-style: none; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 14px; border-radius: 14px; background: #F1ECE4; font-weight: 700; color: var(--ink-2); cursor: pointer; }
 details.more summary::-webkit-details-marker { display: none; }
 details.more[open] summary .ic { transform: rotate(180deg); }
+
+/* Chế độ nhân viên */
+.staff-badge { display: flex; align-items: center; gap: 8px; background: var(--purple-bg); color: #4B3FC4; border-radius: 14px; padding: 10px 14px; font-weight: 600; font-size: 15px; margin-bottom: 12px; }
+.staff-main { padding-bottom: calc(40px + var(--safe-b)); }
+.member .mini { margin-left: 4px; }
+.member { flex-wrap: wrap; row-gap: 8px; }

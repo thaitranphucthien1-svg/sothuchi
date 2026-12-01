@@ -14,6 +14,19 @@ service cloud.firestore {
     function isApproved(bookId) {
       return signedIn() && exists(memberPath(bookId)) && get(memberPath(bookId)).data.status == 'approved';
     }
+    // Xem tất cả: chủ sổ & gia đình. Nhân viên (staff) chỉ nhập, không thấy tổng.
+    function isFull(bookId) {
+      return isApproved(bookId) && get(memberPath(bookId)).data.role in ['owner', 'member'];
+    }
+    function isStaff(bookId) {
+      return isApproved(bookId) && get(memberPath(bookId)).data.role == 'staff';
+    }
+    // Nhân viên chỉ sửa/xóa khoản của mình trong vòng 24 giờ
+    function staffOwnRecent(bookId) {
+      return isStaff(bookId) && resource.data.createdBy == myUid()
+        && resource.data.createdAt is timestamp
+        && resource.data.createdAt > request.time - duration.value(24, 'h');
+    }
     function isOwner(bookId) {
       return signedIn() && get(bookPath(bookId)).data.ownerUid == myUid();
     }
@@ -53,24 +66,25 @@ service cloud.firestore {
       allow delete: if false;
 
       match /members/{uid} {
-        allow read: if isApproved(bookId) || (signedIn() && myUid() == uid);
+        allow read: if isFull(bookId) || (signedIn() && myUid() == uid);
 
         allow create: if signedIn() && myUid() == uid
           && request.resource.data.keys().hasOnly(['name', 'icon', 'role', 'status', 'joinedAt'])
           && validName(request.resource.data)
           && (
             // Gửi yêu cầu tham gia: luôn ở trạng thái chờ duyệt
-            (request.resource.data.role == 'member' && request.resource.data.status == 'pending')
+            (request.resource.data.role in ['member', 'staff'] && request.resource.data.status == 'pending')
             // Chủ sổ tự thêm mình khi tạo sổ
             || (request.resource.data.role == 'owner' && request.resource.data.status == 'approved'
                 && getAfter(bookPath(bookId)).data.ownerUid == myUid())
           );
 
         allow update: if
-          // Chủ sổ duyệt thành viên khác
+          // Chủ sổ duyệt / đổi quyền thành viên khác
           (isOwner(bookId) && uid != myUid()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-            && request.resource.data.status in ['approved', 'pending'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'role'])
+            && request.resource.data.status in ['approved', 'pending']
+            && request.resource.data.role in ['member', 'staff'])
           // Thành viên đổi tên/biểu tượng của chính mình (không tự đổi quyền)
           || (signedIn() && myUid() == uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'icon', 'updatedAt'])
@@ -82,12 +96,14 @@ service cloud.firestore {
       }
 
       match /transactions/{txId} {
-        allow read: if isApproved(bookId);
+        // Nhân viên chỉ đọc được khoản chính mình nhập
+        allow read: if isFull(bookId) || (isStaff(bookId) && resource.data.createdBy == myUid());
         allow create: if isApproved(bookId) && validTx(request.resource.data)
           && (request.resource.data.createdBy == myUid() || isOwner(bookId));
-        allow update: if isApproved(bookId) && validTx(request.resource.data)
-          && request.resource.data.createdBy == resource.data.createdBy;
-        allow delete: if isApproved(bookId);
+        allow update: if validTx(request.resource.data)
+          && request.resource.data.createdBy == resource.data.createdBy
+          && (isFull(bookId) || staffOwnRecent(bookId));
+        allow delete: if isFull(bookId) || staffOwnRecent(bookId);
       }
     }
   }

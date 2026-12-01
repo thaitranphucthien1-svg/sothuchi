@@ -118,8 +118,12 @@ export function watchMembers(bookId, cb) {
     cb(snap.docs.map((d) => ({ uid: d.id, ...d.data() })));
   }, (e) => console.warn('members', e));
 }
-export async function requestJoin(bookId, uid, name, icon) {
-  return fb.setDoc(memberRef(bookId, uid), { name, icon, role: 'member', status: 'pending', joinedAt: fb.serverTimestamp() });
+export async function requestJoin(bookId, uid, name, icon, role = 'member') {
+  return fb.setDoc(memberRef(bookId, uid), { name, icon, role: role === 'staff' ? 'staff' : 'member', status: 'pending', joinedAt: fb.serverTimestamp() });
+}
+/** Chủ sổ đổi quyền: 'member' = xem tất cả, 'staff' = nhân viên chỉ nhập */
+export async function setMemberRole(bookId, uid, role) {
+  return fb.updateDoc(memberRef(bookId, uid), { role: role === 'staff' ? 'staff' : 'member' });
 }
 export async function approveMember(bookId, uid) {
   return fb.updateDoc(memberRef(bookId, uid), { status: 'approved' });
@@ -154,6 +158,15 @@ export function watchTransactions(bookId, from, to, cb, onErr) {
     const list = snap.docs.map((d) => txFromDoc(d, d.metadata.hasPendingWrites));
     cb(list, { hasPendingWrites: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache });
   }, (e) => { console.warn('tx', e); onErr && onErr(e); });
+}
+
+/** Nhân viên: chỉ lắng nghe các khoản CHÍNH MÌNH nhập trong một ngày (luật máy chủ cũng chỉ cho đọc khoản của mình) */
+export function watchMyTransactions(bookId, uid, date, cb, onErr) {
+  const q = fb.query(txCol(bookId), fb.where('createdBy', '==', uid), fb.where('date', '==', date));
+  return fb.onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+    const list = snap.docs.map((d) => txFromDoc(d, d.metadata.hasPendingWrites));
+    cb(list, { hasPendingWrites: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache });
+  }, (e) => { console.warn('mytx', e); onErr && onErr(e); });
 }
 
 function cleanTx(t) {
