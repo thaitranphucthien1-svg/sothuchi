@@ -1,7 +1,7 @@
 // Service Worker – cho phép mở phần mềm khi mất mạng và tự nhận phiên bản mới.
 // Khi nâng cấp phần mềm: tăng số VERSION bên dưới (và APP_VERSION trong app.js).
 // Dữ liệu thu chi nằm trên Firebase nên cập nhật phần mềm KHÔNG làm mất dữ liệu.
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.0.1';
 const SHELL = `shell-${VERSION}`;
 const RUNTIME = 'runtime-v1';
 const FILES = [

@@ -367,3 +367,9 @@ main { padding: 4px 16px calc(var(--nav-h) + var(--safe-b) + 96px); }
   .seg button { font-size: 14px; }
   .amount-input { font-size: 32px; }
 }
+
+/* Cài đặt khác (thu gọn) */
+details.more { margin-top: 22px; }
+details.more summary { list-style: none; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 14px; border-radius: 14px; background: #F1ECE4; font-weight: 700; color: var(--ink-2); cursor: pointer; }
+details.more summary::-webkit-details-marker { display: none; }
+details.more[open] summary .ic { transform: rotate(180deg); }

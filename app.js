@@ -3,7 +3,7 @@ import * as C from './calc.js';
 import * as DB from './db.js';
 import { icon } from './icons.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 
 const $app = document.getElementById('app');
 const $sheetRoot = document.getElementById('sheet-root');
@@ -704,6 +704,7 @@ function inviteLink() {
 }
 
 function openFamily() {
+  let moreOpen = false;
   const render = () => {
     const isOwner = state.book && state.book.ownerUid === state.user.uid;
     const approved = state.members.filter((m) => m.status === 'approved').sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0));
@@ -723,23 +724,21 @@ function openFamily() {
       <div class="section-title" style="margin-top:${isOwner && pending.length ? 22 : 4}px">Thành viên (${approved.length})</div>
       <div class="settings">${approved.map(memberHtml).join('')}</div>
 
-      <div class="section-title">Mời người thân</div>
-      <div class="settings" style="padding:14px">
-        <div style="color:var(--ink-2);font-size:15px">Gửi đường link này qua Zalo, Messenger hoặc tin nhắn. Người thân mở link → tạo tài khoản → ${isOwner ? 'bạn nhấn <b>Duyệt</b>' : 'chủ sổ duyệt'} là dùng chung sổ.</div>
-        <div class="linkbox" id="lnk">${esc(inviteLink())}</div>
-        <div class="btn-row"><button class="btn primary small" data-f="share">${icon('share', 18)} Gửi lời mời</button>
-        <button class="btn soft small" data-f="copy">${icon('copy', 18)} Sao chép</button></div>
-      </div>
+      <button class="btn primary" style="margin-top:18px" data-f="share">${icon('share', 20)} Mời người thân vào sổ</button>
+      <div class="by-line" style="font-size:14px">Gửi qua Zalo → người thân tạo tài khoản → ${isOwner ? 'bạn nhấn <b>Duyệt</b>' : 'chủ sổ duyệt'}</div>
 
-      <div class="section-title">Của tôi</div>
-      <div class="settings">
-        <button class="setting" data-f="profile"><span class="sic">${esc(state.me?.icon || '🙂')}</span><span>Tên & biểu tượng: ${esc(state.me?.name || '')}</span>${icon('right', 20)}</button>
-        ${isOwner ? `<button class="setting" data-f="rename"><span class="sic">${icon('pencil', 20)}</span><span>Đổi tên sổ</span>${icon('right', 20)}</button>` : ''}
-        <button class="setting" data-f="password"><span class="sic">${icon('key', 20)}</span><span>Đổi mật khẩu</span>${icon('right', 20)}</button>
-        <button class="setting" data-f="backup"><span class="sic">${icon('download', 20)}</span><span>Sao lưu dữ liệu (tải về máy)</span>${icon('right', 20)}</button>
-        ${isOwner ? `<button class="setting" data-f="restore"><span class="sic">${icon('upload', 20)}</span><span>Khôi phục từ bản sao lưu</span>${icon('right', 20)}</button>` : ''}
-        <button class="setting danger" data-f="logout"><span class="sic">${icon('logout', 20)}</span><span>Đăng xuất</span></button>
-      </div>
+      <details class="more" ${moreOpen ? 'open' : ''}>
+        <summary>${icon('down', 18)} Cài đặt khác</summary>
+        <div class="settings" style="margin-top:10px">
+          <button class="setting" data-f="profile"><span class="sic">${esc(state.me?.icon || '🙂')}</span><span>Tên & biểu tượng: ${esc(state.me?.name || '')}</span>${icon('right', 20)}</button>
+          <button class="setting" data-f="copy"><span class="sic">${icon('copy', 20)}</span><span>Sao chép đường link mời</span>${icon('right', 20)}</button>
+          <button class="setting" data-f="backup"><span class="sic">${icon('download', 20)}</span><span>Sao lưu dữ liệu</span>${icon('right', 20)}</button>
+          ${isOwner ? `<button class="setting" data-f="restore"><span class="sic">${icon('upload', 20)}</span><span>Khôi phục bản sao lưu</span>${icon('right', 20)}</button>` : ''}
+          ${isOwner ? `<button class="setting" data-f="rename"><span class="sic">${icon('pencil', 20)}</span><span>Đổi tên sổ</span>${icon('right', 20)}</button>` : ''}
+          <button class="setting" data-f="password"><span class="sic">${icon('key', 20)}</span><span>Đổi mật khẩu</span>${icon('right', 20)}</button>
+          <button class="setting danger" data-f="logout"><span class="sic">${icon('logout', 20)}</span><span>Đăng xuất</span></button>
+        </div>
+      </details>
       <input type="file" id="restoreFile" accept="application/json,.json" class="hidden" />
       <div class="version">Sổ Thu Chi Gia Đình · Phiên bản ${APP_VERSION}<br/>Đăng nhập: ${esc(state.user.email.replace(/@.*/, ''))}</div>`;
   };
@@ -750,6 +749,7 @@ function openFamily() {
       sh.querySelectorAll('[data-x]').forEach((b) => (b.onclick = closeSheet));
       sh.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => famAction(b.dataset.f, b.dataset.uid, rerender, sh)));
       sh.querySelector('#restoreFile').onchange = (e) => doRestore(e.target.files[0]);
+      const det = sh.querySelector('details.more'); if (det) det.ontoggle = () => { moreOpen = det.open; };
     };
     bind();
     // cập nhật khi danh sách thành viên thay đổi
