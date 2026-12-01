@@ -1,0 +1,94 @@
+rules_version = '2';
+// ===== LUẬT BẢO MẬT – Sổ Thu Chi Gia Đình =====
+// - Phải đăng nhập mới làm được bất cứ điều gì.
+// - Chỉ thành viên ĐÃ ĐƯỢC DUYỆT mới xem/nhập giao dịch của sổ.
+// - Người có đường link nhưng chưa được duyệt: chỉ gửi được yêu cầu tham gia.
+// - Chỉ chủ sổ được duyệt, từ chối, thu hồi thành viên.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myUid() { return request.auth.uid; }
+    function memberPath(bookId) { return /databases/$(database)/documents/books/$(bookId)/members/$(myUid()); }
+    function bookPath(bookId) { return /databases/$(database)/documents/books/$(bookId); }
+    function isApproved(bookId) {
+      return signedIn() && exists(memberPath(bookId)) && get(memberPath(bookId)).data.status == 'approved';
+    }
+    function isOwner(bookId) {
+      return signedIn() && get(bookPath(bookId)).data.ownerUid == myUid();
+    }
+    function validName(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 30
+          && d.icon is string && d.icon.size() <= 16;
+    }
+    function validTx(d) {
+      return d.keys().hasOnly(['type', 'amount', 'date', 'note', 'createdBy', 'createdByName', 'clientAt', 'createdAt', 'updatedAt', 'updatedBy'])
+          && d.type in ['thu', 'chi']
+          && d.amount is int && d.amount > 0 && d.amount < 1000000000000000
+          && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.note is string && d.note.size() <= 200
+          && d.createdBy is string
+          && d.createdByName is string && d.createdByName.size() <= 30
+          && d.clientAt is int
+          && d.updatedBy == myUid();
+    }
+
+    // Hồ sơ người dùng: chỉ chính mình
+    match /users/{uid} {
+      allow read, write: if signedIn() && myUid() == uid;
+    }
+
+    match /books/{bookId} {
+      // Người được mời cần đọc tên sổ trước khi gửi yêu cầu (mã sổ ngẫu nhiên, không đoán được)
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == myUid()
+        && request.resource.data.keys().hasOnly(['ownerUid', 'name', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60;
+      allow update: if isOwner(bookId)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60;
+      allow delete: if false;
+
+      match /members/{uid} {
+        allow read: if isApproved(bookId) || (signedIn() && myUid() == uid);
+
+        allow create: if signedIn() && myUid() == uid
+          && request.resource.data.keys().hasOnly(['name', 'icon', 'role', 'status', 'joinedAt'])
+          && validName(request.resource.data)
+          && (
+            // Gửi yêu cầu tham gia: luôn ở trạng thái chờ duyệt
+            (request.resource.data.role == 'member' && request.resource.data.status == 'pending')
+            // Chủ sổ tự thêm mình khi tạo sổ
+            || (request.resource.data.role == 'owner' && request.resource.data.status == 'approved'
+                && getAfter(bookPath(bookId)).data.ownerUid == myUid())
+          );
+
+        allow update: if
+          // Chủ sổ duyệt thành viên khác
+          (isOwner(bookId) && uid != myUid()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+            && request.resource.data.status in ['approved', 'pending'])
+          // Thành viên đổi tên/biểu tượng của chính mình (không tự đổi quyền)
+          || (signedIn() && myUid() == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'icon', 'updatedAt'])
+            && validName(request.resource.data));
+
+        // Chủ sổ từ chối/thu hồi người khác; thành viên có thể tự rời (trừ chủ sổ)
+        allow delete: if (isOwner(bookId) && uid != myUid())
+          || (signedIn() && myUid() == uid && resource.data.role != 'owner');
+      }
+
+      match /transactions/{txId} {
+        allow read: if isApproved(bookId);
+        allow create: if isApproved(bookId) && validTx(request.resource.data)
+          && (request.resource.data.createdBy == myUid() || isOwner(bookId));
+        allow update: if isApproved(bookId) && validTx(request.resource.data)
+          && request.resource.data.createdBy == resource.data.createdBy;
+        allow delete: if isApproved(bookId);
+      }
+    }
+  }
+}
